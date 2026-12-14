@@ -1,0 +1,1859 @@
+name: Build Poisk Zadach APK (Android 4.2.2 - 17)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '7.6.4'
+
+      - name: Generate Poisk Zadach Offline APK Project (Android 4.2.2 / API 17+)
+        run: |
+          mkdir -p app/src/main/java/com/poisk/zadach
+          mkdir -p app/src/main/res/drawable
+
+          # === AUTO-ATTACH USER ICON OR GENERATE DARK EMERALD HASHTAG ICON ===
+          USER_ICON=""
+          for f in icon.png icon.jpg icon.jpeg icon.webp ICON.png ICON.jpg; do
+            if [ -f "$f" ]; then
+              USER_ICON="$f"
+              break
+            fi
+          done
+
+          if [ -n "$USER_ICON" ]; then
+            if command -v convert >/dev/null 2>&1; then
+              convert "$USER_ICON" -resize 192x192^ -gravity center -extent 192x192 app/src/main/res/drawable/app_icon.png
+            else
+              EXT="${USER_ICON##*.}"
+              EXT_LOW=$(echo "$EXT" | tr '[:upper:]' '[:lower:]')
+              if [ "$EXT_LOW" = "jpeg" ]; then EXT_LOW="jpg"; fi
+              cp "$USER_ICON" "app/src/main/res/drawable/app_icon.$EXT_LOW"
+            fi
+          else
+            python3 - << 'PYEOF'
+          import struct, zlib
+          W, H = 192, 192
+          rows = []
+          for y in range(H):
+              row = bytearray([0])
+              for x in range(W):
+                  r, g, b = 16, 22, 30
+                  # Rounded dark card
+                  if 16 <= x <= 176 and 16 <= y <= 176:
+                      r, g, b = 24, 34, 46
+                  # Bright emerald # symbol
+                  v1 = (68 <= x <= 82 and 44 <= y <= 148)
+                  v2 = (110 <= x <= 124 and 44 <= y <= 148)
+                  h1 = (44 <= x <= 148 and 68 <= y <= 82)
+                  h2 = (44 <= x <= 148 and 110 <= y <= 124)
+                  if v1 or v2 or h1 or h2:
+                      r, g, b = 126, 231, 135
+                  row.extend((r, g, b, 255))
+              rows.append(bytes(row))
+          raw = b"".join(rows)
+          def chunk(tag, data):
+              return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+          png = b"\x89PNG\r\n\x1a\n"
+          png += chunk(b"IHDR", struct.pack("!IIBBBBB", W, H, 8, 6, 0, 0, 0))
+          png += chunk(b"IDAT", zlib.compress(raw, 9))
+          png += chunk(b"IEND", b"")
+          with open("app/src/main/res/drawable/app_icon.png", "wb") as out:
+              out.write(png)
+          PYEOF
+          fi
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "PoiskZadach"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '7.4.2' apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.poisk.zadach'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.poisk.zadach"
+                  minSdk 17
+                  targetSdk 33
+                  versionCode 1
+                  versionName "1.0-422"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+              signingConfigs {
+                  debug {
+                      enableV1Signing true
+                      enableV2Signing true
+                  }
+              }
+              buildTypes {
+                  debug {
+                      signingConfig signingConfigs.debug
+                      minifyEnabled false
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
+              <application
+                  android:icon="@drawable/app_icon"
+                  android:label="#ПоискЗадач"
+                  android:allowBackup="true"
+                  android:largeHeap="true"
+                  android:requestLegacyExternalStorage="true"
+                  android:theme="@android:style/Theme.Holo.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="stateVisible|adjustResize"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                          <data android:mimeType="text/plain" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:scheme="file" />
+                          <data android:scheme="content" />
+                          <data android:host="*" />
+                          <data android:pathPattern=".*\\.docx" />
+                          <data android:pathPattern=".*\\.DOCX" />
+                          <data android:pathPattern=".*\\.txt" />
+                          <data android:pathPattern=".*\\.TXT" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          # === 1. DOCTEXTEXTRACTOR.JAVA (CLEAN OFFLINE .DOCX & .TXT READER FOR ANDROID 4.2.2) ===
+          cat << 'EOF' > app/src/main/java/com/poisk/zadach/DocTextExtractor.java
+          package com.poisk.zadach;
+
+          import org.xmlpull.v1.XmlPullParser;
+          import org.xmlpull.v1.XmlPullParserFactory;
+
+          import java.io.ByteArrayInputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.nio.charset.Charset;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipInputStream;
+
+          public class DocTextExtractor {
+
+              public static byte[] readAllBytesCompat(InputStream in) throws Exception {
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  byte[] buf = new byte[8192];
+                  int r;
+                  while ((r = in.read(buf)) > 0) {
+                      out.write(buf, 0, r);
+                  }
+                  return out.toByteArray();
+              }
+
+              public static String extractText(String fileName, byte[] raw) throws Exception {
+                  boolean isZip = (raw.length >= 4 && raw[0] == 'P' && raw[1] == 'K' && raw[2] == 3 && raw[3] == 4);
+                  boolean looksDocx = fileName != null && fileName.toLowerCase().endsWith(".docx");
+                  if (isZip || looksDocx) {
+                      return extractDocxPlainText(raw);
+                  }
+                  return decodeTxtBytes(raw);
+              }
+
+              private static String extractDocxPlainText(byte[] raw) throws Exception {
+                  byte[] docXml = null;
+                  ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(raw));
+                  try {
+                      ZipEntry entry;
+                      byte[] buf = new byte[8192];
+                      while ((entry = zis.getNextEntry()) != null) {
+                          String name = entry.getName();
+                          if (name != null && "word/document.xml".equalsIgnoreCase(name)) {
+                              ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                              int r;
+                              while ((r = zis.read(buf)) > 0) baos.write(buf, 0, r);
+                              docXml = baos.toByteArray();
+                              zis.closeEntry();
+                              break;
+                          }
+                          zis.closeEntry();
+                      }
+                  } finally {
+                      try { zis.close(); } catch (Exception ignored) {}
+                  }
+
+                  if (docXml == null) {
+                      throw new Exception("Внутри .docx не найден word/document.xml");
+                  }
+
+                  XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
+                  factory.setNamespaceAware(true);
+                  XmlPullParser xp = factory.newPullParser();
+                  xp.setInput(new ByteArrayInputStream(docXml), "UTF-8");
+
+                  StringBuilder out = new StringBuilder(16384);
+                  StringBuilder para = new StringBuilder();
+                  boolean inPara = false;
+                  boolean inText = false;
+                  boolean skipInstr = false;
+                  boolean skipDel = false;
+                  int fieldDepth = 0;
+
+                  int ev = xp.getEventType();
+                  while (ev != XmlPullParser.END_DOCUMENT) {
+                      if (ev == XmlPullParser.START_TAG) {
+                          String tag = localName(xp.getName());
+                          if ("instrText".equals(tag)) {
+                              skipInstr = true;
+                          } else if ("del".equals(tag) || "delText".equals(tag)) {
+                              skipDel = true;
+                          } else if ("fldChar".equals(tag)) {
+                              String ft = getAttr(xp, "fldCharType");
+                              if ("begin".equals(ft)) fieldDepth++;
+                              else if ("separate".equals(ft) || "end".equals(ft)) {
+                                  if (fieldDepth > 0) fieldDepth--;
+                              }
+                          } else if ("p".equals(tag)) {
+                              inPara = true;
+                              para.setLength(0);
+                          } else if ("t".equals(tag)) {
+                              inText = true;
+                          } else if ("tab".equals(tag) && inPara) {
+                              para.append("    ");
+                          } else if (("br".equals(tag) || "cr".equals(tag)) && inPara) {
+                              para.append('\n');
+                          } else if ("noBreakHyphen".equals(tag) && inPara) {
+                              para.append('-');
+                          }
+                      } else if (ev == XmlPullParser.TEXT) {
+                          if (inText && !skipInstr && !skipDel && fieldDepth == 0) {
+                              String t = xp.getText();
+                              if (t != null) {
+                                  para.append(t.replace("\u00AD", "").replace("\uFEFF", ""));
+                              }
+                          }
+                      } else if (ev == XmlPullParser.END_TAG) {
+                          String tag = localName(xp.getName());
+                          if ("instrText".equals(tag)) {
+                              skipInstr = false;
+                          } else if ("del".equals(tag) || "delText".equals(tag)) {
+                              skipDel = false;
+                          } else if ("t".equals(tag)) {
+                              inText = false;
+                          } else if ("p".equals(tag)) {
+                              out.append(para).append('\n');
+                              inPara = false;
+                          }
+                      }
+                      ev = xp.next();
+                  }
+                  return out.toString();
+              }
+
+              private static String localName(String q) {
+                  if (q == null) return "";
+                  int i = q.indexOf(':');
+                  return (i >= 0) ? q.substring(i + 1) : q;
+              }
+
+              private static String getAttr(XmlPullParser xp, String local) {
+                  int cnt = xp.getAttributeCount();
+                  for (int i = 0; i < cnt; i++) {
+                      if (local.equals(localName(xp.getAttributeName(i)))) {
+                          return xp.getAttributeValue(i);
+                      }
+                  }
+                  return null;
+              }
+
+              private static String decodeTxtBytes(byte[] raw) {
+                  if (raw.length >= 2 && (raw[0] & 0xFF) == 0xFF && (raw[1] & 0xFF) == 0xFE) {
+                      return new String(raw, 2, raw.length - 2, Charset.forName("UTF-16LE"));
+                  }
+                  if (raw.length >= 2 && (raw[0] & 0xFF) == 0xFE && (raw[1] & 0xFF) == 0xFF) {
+                      return new String(raw, 2, raw.length - 2, Charset.forName("UTF-16BE"));
+                  }
+                  if (isValidUtf8(raw)) {
+                      int off = (raw.length >= 3 && (raw[0] & 0xFF) == 0xEF && (raw[1] & 0xFF) == 0xBB && (raw[2] & 0xFF) == 0xBF) ? 3 : 0;
+                      return new String(raw, off, raw.length - off, Charset.forName("UTF-8"));
+                  }
+                  return new String(raw, Charset.forName("windows-1251"));
+              }
+
+              private static boolean isValidUtf8(byte[] b) {
+                  int i = 0;
+                  int len = Math.min(b.length, 65536);
+                  while (i < len) {
+                      int c = b[i] & 0xFF;
+                      if (c < 0x80) { i++; continue; }
+                      int need = (c >= 0xC2 && c <= 0xDF) ? 2 : (c >= 0xE0 && c <= 0xEF ? 3 : (c >= 0xF0 && c <= 0xF4 ? 4 : -1));
+                      if (need < 0 || i + need > len) return false;
+                      for (int j = 1; j < need; j++) {
+                          if ((b[i + j] & 0xC0) != 0x80) return false;
+                      }
+                      i += need;
+                  }
+                  return true;
+              }
+          }
+          EOF
+
+          # === 2. TASKMODELS.JAVA (_@_. ... @_@ PARSER, RUSSIAN STEMMER, UNICODE HASHTAGS, JSON DB) ===
+          cat << 'EOF' > app/src/main/java/com/poisk/zadach/TaskModels.java
+          package com.poisk.zadach;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.nio.charset.Charset;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Comparator;
+          import java.util.HashMap;
+          import java.util.HashSet;
+          import java.util.Locale;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class TaskModels {
+
+              public static class TaskUnit {
+                  public String id;
+                  public String docId;
+                  public String docName;
+                  public int order;
+                  public String title;
+                  public String body;
+                  public final ArrayList<String> tags = new ArrayList<String>();
+                  public final ArrayList<String> autoKeys = new ArrayList<String>();
+              }
+
+              public static class DocItem {
+                  public String id;
+                  public String name;
+                  public long importedAt;
+                  public final ArrayList<TaskUnit> units = new ArrayList<TaskUnit>();
+              }
+
+              public static class SearchTerm {
+                  public String raw;
+                  public String clean;
+                  public String stem;
+              }
+
+              public static class TagSuggestion {
+                  public String tag;
+                  public String low;
+                  public int count;
+                  public boolean explicit;
+              }
+
+              public static final Pattern HASHTAG_PAT = Pattern.compile("#[\\p{L}\\p{N}_-]+");
+              private static final Pattern WORD_PAT = Pattern.compile("[\\p{L}\\p{N}_]{3,}");
+
+              // Primary user format: _@_ ... @_@  (supports optional dot after _@_ like "_@_. Бла бла бла @_@")
+              private static final Pattern PRIMARY_BLOCK_PAT = Pattern.compile("_@_\\.?([\\s\\S]*?)@_@");
+              private static final Pattern FALLBACK_EQ_PAT = Pattern.compile("=\\s*_@_([\\s\\S]*?)_@_\\s*=");
+              private static final Pattern FALLBACK_START_PAT = Pattern.compile("\\[start\\]([\\s\\S]*?)\\[end\\]", Pattern.CASE_INSENSITIVE);
+
+              private static final String[] RU_ENDINGS = {
+                  "иями","ями","ами","ость","ение","ание","ого","его","ому","ему","ыми","ими",
+                  "ой","ей","ом","ем","ам","ям","ах","ях","ов","ев","ий","ый","ая","яя","ое","ее","ые","ие","ую","юю",
+                  "а","я","ы","и","у","ю","е","о","ь"
+              };
+
+              private static final HashSet<String> STOP_WORDS = new HashSet<String>();
+              static {
+                  String[] sw = {
+                      "для","при","или","что","как","это","его","она","они","все","над","под",
+                      "без","про","чем","где","тут","там","если","тоже","надо","быть","через",
+                      "the","and","for","with","from","that","this","are","not","into"
+                  };
+                  for (String s : sw) STOP_WORDS.add(s);
+              }
+
+              public static String normRu(String s) {
+                  if (s == null) return "";
+                  return s.toLowerCase(Locale.ROOT).replace('\u0451', '\u0435');
+              }
+
+              public static String stemWord(String word) {
+                  String w = normRu(word);
+                  if (w.length() < 4) return w;
+                  for (String end : RU_ENDINGS) {
+                      if (w.length() - end.length() >= 3 && w.endsWith(end)) {
+                          return w.substring(0, w.length() - end.length());
+                      }
+                  }
+                  return w;
+              }
+
+              public static ArrayList<String> extractHashtags(String text) {
+                  ArrayList<String> out = new ArrayList<String>();
+                  if (text == null) return out;
+                  HashSet<String> seen = new HashSet<String>();
+                  Matcher m = HASHTAG_PAT.matcher(text);
+                  while (m.find()) {
+                      String raw = m.group();
+                      String key = normRu(raw);
+                      if (seen.add(key)) out.add(raw);
+                  }
+                  return out;
+              }
+
+              public static ArrayList<String> extractAutoKeywords(String title, String body) {
+                  ArrayList<String> out = new ArrayList<String>();
+                  HashSet<String> seen = new HashSet<String>();
+                  String combined = (title != null ? title : "") + " " + (body != null ? body : "");
+                  Matcher m = WORD_PAT.matcher(combined);
+                  while (m.find()) {
+                      String w = normRu(m.group());
+                      if (w.matches("[0-9]+") || STOP_WORDS.contains(w)) continue;
+                      String st = stemWord(w);
+                      if (seen.add(st)) {
+                          out.add(w);
+                          if (out.size() >= 18) break;
+                      }
+                  }
+                  return out;
+              }
+
+              private static boolean isTagOnlyLine(String line) {
+                  String stripped = HASHTAG_PAT.matcher(line).replaceAll("");
+                  stripped = stripped.replaceAll("[,;|\\s]+", "");
+                  return stripped.length() == 0;
+              }
+
+              public static ArrayList<TaskUnit> parseUnits(String rawText, String docId, String docName) {
+                  String norm = (rawText == null ? "" : rawText).replace("\r\n", "\n").replace('\r', '\n');
+                  ArrayList<String> blocks = new ArrayList<String>();
+
+                  Matcher m = PRIMARY_BLOCK_PAT.matcher(norm);
+                  while (m.find()) blocks.add(m.group(1));
+
+                  if (blocks.isEmpty()) {
+                      Matcher m2 = FALLBACK_EQ_PAT.matcher(norm);
+                      while (m2.find()) blocks.add(m2.group(1));
+                  }
+                  if (blocks.isEmpty()) {
+                      Matcher m3 = FALLBACK_START_PAT.matcher(norm);
+                      while (m3.find()) blocks.add(m3.group(1));
+                  }
+
+                  ArrayList<TaskUnit> units = new ArrayList<TaskUnit>();
+                  for (String rawBlock : blocks) {
+                      String[] lines = rawBlock.split("\n", -1);
+                      int first = -1;
+                      for (int i = 0; i < lines.length; i++) {
+                          if (lines[i].trim().length() > 0) { first = i; break; }
+                      }
+                      if (first < 0) continue;
+
+                      int last = lines.length - 1;
+                      while (last >= first && lines[last].trim().length() == 0) last--;
+
+                      ArrayList<String> tags = extractHashtags(rawBlock);
+                      int titleIdx = first;
+                      if (!tags.isEmpty() && isTagOnlyLine(lines[first])) {
+                          titleIdx = first + 1;
+                          while (titleIdx <= last && lines[titleIdx].trim().length() == 0) titleIdx++;
+                      }
+
+                      String title;
+                      StringBuilder body = new StringBuilder();
+                      if (titleIdx <= last) {
+                          title = lines[titleIdx].trim();
+                          for (int i = titleIdx + 1; i <= last; i++) {
+                              if (body.length() > 0) body.append('\n');
+                              body.append(lines[i]);
+                          }
+                      } else {
+                          title = lines[first].trim();
+                      }
+
+                      TaskUnit u = new TaskUnit();
+                      u.id = docId + "_u_" + units.size();
+                      u.docId = docId;
+                      u.docName = docName;
+                      u.order = units.size();
+                      u.title = title;
+                      u.body = body.toString();
+                      u.tags.addAll(tags);
+                      u.autoKeys.addAll(extractAutoKeywords(u.title, u.body));
+                      units.add(u);
+                  }
+                  return units;
+              }
+
+              public static ArrayList<SearchTerm> parseQueryTerms(String query) {
+                  ArrayList<SearchTerm> terms = new ArrayList<SearchTerm>();
+                  if (query == null) return terms;
+                  // Collapse "#   труба" into "#труба"
+                  String norm = query.trim().replaceAll("#\\s+", "#");
+                  if (norm.length() == 0) return terms;
+                  String[] parts = norm.split("\\s+");
+                  for (String raw : parts) {
+                      if (raw.length() == 0 || "#".equals(raw)) continue;
+                      String clean = normRu(raw.charAt(0) == '#' ? raw.substring(1) : raw);
+                      if (clean.length() == 0) continue;
+                      SearchTerm st = new SearchTerm();
+                      st.raw = raw;
+                      st.clean = clean;
+                      st.stem = stemWord(clean);
+                      terms.add(st);
+                  }
+                  return terms;
+              }
+
+              public static int scoreUnitForTerm(TaskUnit u, SearchTerm term) {
+                  for (String tg : u.tags) {
+                      String tn = normRu(tg);
+                      if (tn.indexOf(term.clean) >= 0) return 3;
+                      if (term.stem.length() >= 3 && tn.indexOf(term.stem) >= 0) return 2;
+                  }
+                  String titleN = normRu(u.title);
+                  if (titleN.indexOf(term.clean) >= 0) return 3;
+                  if (term.stem.length() >= 3 && titleN.indexOf(term.stem) >= 0) return 2;
+
+                  String bodyN = normRu(u.body);
+                  if (bodyN.indexOf(term.clean) >= 0) return 2;
+                  if (term.stem.length() >= 3 && bodyN.indexOf(term.stem) >= 0) return 1;
+                  return 0;
+              }
+
+              public static ArrayList<TaskUnit> filterUnits(ArrayList<TaskUnit> source, String query) {
+                  ArrayList<SearchTerm> terms = parseQueryTerms(query);
+                  if (terms.isEmpty()) return new ArrayList<TaskUnit>(source);
+
+                  final HashMap<String, Integer> scores = new HashMap<String, Integer>();
+                  ArrayList<TaskUnit> matched = new ArrayList<TaskUnit>();
+                  for (TaskUnit u : source) {
+                      int sum = 0;
+                      boolean ok = true;
+                      for (SearchTerm term : terms) {
+                          int pts = scoreUnitForTerm(u, term);
+                          if (pts == 0) { ok = false; break; }
+                          sum += pts;
+                      }
+                      if (ok) {
+                          scores.put(u.id, sum);
+                          matched.add(u);
+                      }
+                  }
+                  Collections.sort(matched, new Comparator<TaskUnit>() {
+                      @Override public int compare(TaskUnit a, TaskUnit b) {
+                          int sa = scores.get(a.id);
+                          int sb = scores.get(b.id);
+                          if (sb != sa) return (sb > sa) ? 1 : -1;
+                          return (a.order < b.order) ? -1 : (a.order > b.order ? 1 : 0);
+                      }
+                  });
+                  return matched;
+              }
+
+              public static ArrayList<TagSuggestion> buildSuggestions(ArrayList<TaskUnit> units, String query) {
+                  HashMap<String, TagSuggestion> map = new HashMap<String, TagSuggestion>();
+                  ArrayList<TagSuggestion> all = new ArrayList<TagSuggestion>();
+
+                  for (TaskUnit u : units) {
+                      HashSet<String> unitSeen = new HashSet<String>();
+                      for (String tg : u.tags) {
+                          String low = normRu(tg);
+                          if (!unitSeen.add(low)) continue;
+                          TagSuggestion s = map.get(low);
+                          if (s == null) {
+                              s = new TagSuggestion();
+                              s.tag = tg; s.low = low; s.count = 0; s.explicit = true;
+                              map.put(low, s); all.add(s);
+                          } else {
+                              s.explicit = true;
+                          }
+                          s.count++;
+                      }
+                      for (String kw : u.autoKeys) {
+                          String tg = "#" + kw;
+                          String low = normRu(tg);
+                          if (!unitSeen.add(low)) continue;
+                          TagSuggestion s = map.get(low);
+                          if (s == null) {
+                              s = new TagSuggestion();
+                              s.tag = tg; s.low = low; s.count = 0; s.explicit = false;
+                              map.put(low, s); all.add(s);
+                          }
+                          s.count++;
+                      }
+                  }
+
+                  Collections.sort(all, new Comparator<TagSuggestion>() {
+                      @Override public int compare(TagSuggestion a, TagSuggestion b) {
+                          if (a.explicit != b.explicit) return a.explicit ? -1 : 1;
+                          if (b.count != a.count) return (b.count > a.count) ? 1 : -1;
+                          return a.low.compareTo(b.low);
+                      }
+                  });
+
+                  String qNorm = (query == null ? "" : query).replaceAll("#\\s+", "#");
+                  String lastTok = "";
+                  if (qNorm.length() > 0 && qNorm.charAt(qNorm.length() - 1) != ' ') {
+                      String[] pts = qNorm.split("\\s+");
+                      lastTok = normRu(pts[pts.length - 1]);
+                  }
+
+                  ArrayList<TagSuggestion> res = new ArrayList<TagSuggestion>();
+                  if (lastTok.length() == 0 || "#".equals(lastTok)) {
+                      int lim = Math.min(14, all.size());
+                      for (int i = 0; i < lim; i++) res.add(all.get(i));
+                      return res;
+                  }
+
+                  String clean = lastTok.charAt(0) == '#' ? lastTok.substring(1) : lastTok;
+                  String st = stemWord(clean);
+                  for (TagSuggestion s : all) {
+                      if (s.low.indexOf(clean) >= 0 || (st.length() >= 3 && s.low.indexOf(st) >= 0)) {
+                          res.add(s);
+                          if (res.size() >= 14) break;
+                      }
+                  }
+                  return res;
+              }
+
+              // === OFFLINE PERSISTENCE (tasks_db.json IN APP INTERNAL STORAGE) ===
+              public static void saveDocs(File dbFile, ArrayList<DocItem> docs) {
+                  try {
+                      JSONArray arr = new JSONArray();
+                      for (DocItem d : docs) {
+                          JSONObject dj = new JSONObject();
+                          dj.put("id", d.id);
+                          dj.put("name", d.name);
+                          dj.put("importedAt", d.importedAt);
+                          JSONArray uArr = new JSONArray();
+                          for (TaskUnit u : d.units) {
+                              JSONObject uj = new JSONObject();
+                              uj.put("id", u.id);
+                              uj.put("order", u.order);
+                              uj.put("title", u.title);
+                              uj.put("body", u.body);
+                              JSONArray tArr = new JSONArray();
+                              for (String tg : u.tags) tArr.put(tg);
+                              uj.put("tags", tArr);
+                              uArr.put(uj);
+                          }
+                          dj.put("units", uArr);
+                          arr.put(dj);
+                      }
+                      byte[] bytes = arr.toString().getBytes(Charset.forName("UTF-8"));
+                      FileOutputStream fos = new FileOutputStream(dbFile);
+                      try { fos.write(bytes); } finally { fos.close(); }
+                  } catch (Exception ignored) {}
+              }
+
+              public static ArrayList<DocItem> loadDocs(File dbFile) {
+                  ArrayList<DocItem> docs = new ArrayList<DocItem>();
+                  if (!dbFile.exists()) return docs;
+                  try {
+                      FileInputStream fis = new FileInputStream(dbFile);
+                      byte[] raw;
+                      try { raw = DocTextExtractor.readAllBytesCompat(fis); } finally { fis.close(); }
+                      JSONArray arr = new JSONArray(new String(raw, Charset.forName("UTF-8")));
+                      for (int i = 0; i < arr.length(); i++) {
+                          JSONObject dj = arr.getJSONObject(i);
+                          DocItem d = new DocItem();
+                          d.id = dj.getString("id");
+                          d.name = dj.getString("name");
+                          d.importedAt = dj.optLong("importedAt", 0L);
+                          JSONArray uArr = dj.optJSONArray("units");
+                          if (uArr != null) {
+                              for (int j = 0; j < uArr.length(); j++) {
+                                  JSONObject uj = uArr.getJSONObject(j);
+                                  TaskUnit u = new TaskUnit();
+                                  u.id = uj.getString("id");
+                                  u.docId = d.id;
+                                  u.docName = d.name;
+                                  u.order = uj.optInt("order", j);
+                                  u.title = uj.optString("title", "");
+                                  u.body = uj.optString("body", "");
+                                  JSONArray tArr = uj.optJSONArray("tags");
+                                  if (tArr != null) {
+                                      for (int k = 0; k < tArr.length(); k++) u.tags.add(tArr.getString(k));
+                                  }
+                                  u.autoKeys.addAll(extractAutoKeywords(u.title, u.body));
+                                  d.units.add(u);
+                              }
+                          }
+                          docs.add(d);
+                      }
+                  } catch (Exception ignored) {}
+                  return docs;
+              }
+
+              public static DocItem buildDemoDoc() {
+                  String demoText =
+                      "_@_.\n" +
+                      "#труба #воздухообмен #вентиляция\n" +
+                      "Расчёт воздухообмена трубы (воздуховода)\n" +
+                      "Дано: диаметр трубы d = 0.2 м, скорость воздуха v = 4 м/с.\n" +
+                      "Площадь сечения: S = pi * d^2 / 4 = 0.0314 м2\n" +
+                      "Расход воздуха (воздухообмен): L = S * v * 3600 = 452.16 м3/ч\n" +
+                      "Кратность воздухообмена: n = L / V_помещения.\n" +
+                      "@_@\n\n" +
+                      "_@_.\n" +
+                      "Расчёт затухания сигнала в линии связи (поиск без ручных тегов)\n" +
+                      "Мощность на входе P1 = 100 мВт (20 дБм), на выходе P2 = 10 мВт (10 дБм).\n" +
+                      "Затухание: A = 10 * log10(P1 / P2) = 10 дБ.\n" +
+                      "Для оптоволокна (1550 нм) типовое затухание: 0.2 дБ/км.\n" +
+                      "@_@\n\n" +
+                      "_@_.\n" +
+                      "#тепло #труба #потери\n" +
+                      "Тепловые потери через стенку трубы\n" +
+                      "Q = (2 * pi * lambda * L * (T1 - T2)) / ln(d2 / d1)\n" +
+                      "где d1, d2 — внутренний и внешний диаметры трубы (м),\n" +
+                      "lambda — коэффициент теплопроводности стенки (Вт/(м*К)).\n" +
+                      "@_@";
+
+                  DocItem d = new DocItem();
+                  d.id = "demo_tasks_doc";
+                  d.name = "Demo_Zadachi.docx";
+                  d.importedAt = System.currentTimeMillis();
+                  d.units.addAll(parseUnits(demoText, d.id, d.name));
+                  return d;
+              }
+          }
+          EOF
+
+          # === 3. MAINACTIVITY.JAVA (100% NATIVE ANDROID 4.2.2 UI: INSTANT SEARCH, CHIPS, FILE BROWSER, TAG EDITOR) ===
+          cat << 'EOF' > app/src/main/java/com/poisk/zadach/MainActivity.java
+          package com.poisk.zadach;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.ClipData;
+          import android.content.DialogInterface;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.database.Cursor;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.provider.OpenableColumns;
+          import android.text.Editable;
+          import android.text.SpannableStringBuilder;
+          import android.text.Spanned;
+          import android.text.TextWatcher;
+          import android.text.style.BackgroundColorSpan;
+          import android.text.style.ForegroundColorSpan;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.widget.AdapterView;
+          import android.widget.ArrayAdapter;
+          import android.widget.EditText;
+          import android.widget.HorizontalScrollView;
+          import android.widget.LinearLayout;
+          import android.widget.ListView;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.InputStream;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Comparator;
+
+          public class MainActivity extends Activity {
+
+              private static final int REQ_PICK_FILE = 101;
+              private static final int REQ_PERM = 102;
+
+              private SharedPreferences prefs;
+              private File dbFile;
+              private final Handler ui = new Handler(Looper.getMainLooper());
+
+              private ArrayList<TaskModels.DocItem> docs = new ArrayList<TaskModels.DocItem>();
+              private String activeDocId = "ALL";
+              private String currentQuery = "";
+              private String neighborDocId = null;
+              private int neighborOrder = -1;
+
+              private boolean lightMode = false;
+              private int fontSizeSp = 16;
+
+              // Theme Colors
+              private int colBg, colCard, colCardBorder, colText, colTitle, colMuted, colAccent, colChipBg, colTagBg, colTagText, colHlBg, colHlText;
+
+              // Main Views
+              private LinearLayout rootLayout;
+              private TextView brandTv, statusTv, themeBtn, clearSearchBtn, clearAllBtn, metaTv;
+              private LinearLayout searchWrap, chipsRow, filesRow, neighborBanner, cardsContainer;
+              private HorizontalScrollView chipsScroll, filesScroll;
+              private EditText searchInput;
+              private ScrollView mainScroll;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  prefs = getSharedPreferences("poisk_zadach_prefs", MODE_PRIVATE);
+                  lightMode = prefs.getBoolean("light", false);
+                  fontSizeSp = prefs.getInt("fontSp", 16);
+                  dbFile = new File(getFilesDir(), "tasks_db.json");
+
+                  docs = TaskModels.loadDocs(dbFile);
+                  updatePalette();
+
+                  rootLayout = buildMainUi();
+                  setContentView(rootLayout);
+
+                  if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SDK_INT <= 32) {
+                      if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_PERM);
+                      }
+                  }
+
+                  refreshAll();
+                  searchInput.requestFocus();
+                  handleIncomingIntent(getIntent());
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  handleIncomingIntent(intent);
+              }
+
+              private void handleIncomingIntent(Intent intent) {
+                  if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
+                      importUriAsync(intent.getData());
+                  }
+              }
+
+              private void updatePalette() {
+                  if (lightMode) {
+                      colBg = 0xFFF3F5F8;
+                      colCard = 0xFFFFFFFF;
+                      colCardBorder = 0xFFD0D7DE;
+                      colText = 0xFF24292F;
+                      colTitle = 0xFF11161C;
+                      colMuted = 0xFF57606A;
+                      colAccent = 0xFF0969DA;
+                      colChipBg = 0xFFDDF4FF;
+                      colTagBg = 0xFFDAFBE1;
+                      colTagText = 0xFF116329;
+                      colHlBg = 0xFFFFF08A;
+                      colHlText = 0xFF11161C;
+                  } else {
+                      colBg = 0xFF101419;
+                      colCard = 0xFF161B22;
+                      colCardBorder = 0xFF30363D;
+                      colText = 0xFFD2DCE6;
+                      colTitle = 0xFFFFFFFF;
+                      colMuted = 0xFF8B949E;
+                      colAccent = 0xFF58A6FF;
+                      colChipBg = 0xFF1C2D42;
+                      colTagBg = 0xFF1E2A22;
+                      colTagText = 0xFF7EE787;
+                      colHlBg = 0xFF594408;
+                      colHlText = 0xFFFFE58F;
+                  }
+              }
+
+              private LinearLayout buildMainUi() {
+                  LinearLayout wrap = new LinearLayout(this);
+                  wrap.setOrientation(LinearLayout.VERTICAL);
+                  wrap.setBackgroundColor(colBg);
+                  wrap.setPadding(dp(10), dp(8), dp(10), dp(6));
+
+                  // 1. Top Header Row
+                  LinearLayout top = new LinearLayout(this);
+                  top.setOrientation(LinearLayout.HORIZONTAL);
+                  top.setGravity(Gravity.CENTER_VERTICAL);
+
+                  LinearLayout titleCol = new LinearLayout(this);
+                  titleCol.setOrientation(LinearLayout.VERTICAL);
+                  brandTv = new TextView(this);
+                  brandTv.setText("#ПоискЗадач");
+                  brandTv.setTextSize(17);
+                  brandTv.setTypeface(null, Typeface.BOLD);
+                  brandTv.setTextColor(lightMode ? 0xFF1A7F37 : 0xFF7EE787);
+                  titleCol.addView(brandTv);
+
+                  statusTv = new TextView(this);
+                  statusTv.setTextSize(11);
+                  statusTv.setTextColor(colMuted);
+                  titleCol.addView(statusTv);
+
+                  top.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                  TextView bDown = makeBtn("A-", colCard, colText, colCardBorder);
+                  bDown.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          if (fontSizeSp > 12) { fontSizeSp -= 2; prefs.edit().putInt("fontSp", fontSizeSp).apply(); renderCards(); }
+                      }
+                  });
+                  TextView bUp = makeBtn("A+", colCard, colText, colCardBorder);
+                  bUp.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          if (fontSizeSp < 24) { fontSizeSp += 2; prefs.edit().putInt("fontSp", fontSizeSp).apply(); renderCards(); }
+                      }
+                  });
+                  themeBtn = makeBtn(lightMode ? "Тёмная" : "Светлая", colCard, colText, colCardBorder);
+                  themeBtn.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          lightMode = !lightMode;
+                          prefs.edit().putBoolean("light", lightMode).apply();
+                          updatePalette();
+                          applyThemeToStaticViews();
+                          refreshAll();
+                      }
+                  });
+
+                  LinearLayout.LayoutParams smLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+                  smLp.leftMargin = dp(4);
+                  top.addView(bDown, smLp);
+                  top.addView(bUp, smLp);
+                  top.addView(themeBtn, smLp);
+                  wrap.addView(top);
+
+                  // 2. Large Auto-Focused Instant Search Box
+                  searchWrap = new LinearLayout(this);
+                  searchWrap.setOrientation(LinearLayout.HORIZONTAL);
+                  searchWrap.setGravity(Gravity.CENTER_VERTICAL);
+                  searchWrap.setBackgroundDrawable(roundedBox(colCard, colCardBorder, 10, 2));
+                  searchWrap.setPadding(dp(10), dp(4), dp(8), dp(4));
+
+                  searchInput = new EditText(this);
+                  searchInput.setBackgroundColor(Color.TRANSPARENT);
+                  searchInput.setHint("Пиши # труба, #воздух или слово...");
+                  searchInput.setHintTextColor(colMuted);
+                  searchInput.setTextColor(colTitle);
+                  searchInput.setTextSize(18);
+                  searchInput.setTypeface(null, Typeface.BOLD);
+                  searchInput.setSingleLine(true);
+                  searchInput.addTextChangedListener(new TextWatcher() {
+                      @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
+                      @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
+                      @Override public void afterTextChanged(Editable s) {
+                          currentQuery = s.toString();
+                          neighborDocId = null;
+                          neighborOrder = -1;
+                          clearSearchBtn.setVisibility(currentQuery.length() > 0 ? View.VISIBLE : View.GONE);
+                          renderChipsAndCards();
+                      }
+                  });
+                  searchWrap.addView(searchInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                  clearSearchBtn = makeBtn("×", colCardBorder, colTitle, colCardBorder);
+                  clearSearchBtn.setVisibility(View.GONE);
+                  clearSearchBtn.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          searchInput.setText("");
+                          searchInput.requestFocus();
+                      }
+                  });
+                  searchWrap.addView(clearSearchBtn, new LinearLayout.LayoutParams(dp(34), dp(32)));
+
+                  LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  swLp.topMargin = dp(8);
+                  swLp.bottomMargin = dp(6);
+                  wrap.addView(searchWrap, swLp);
+
+                  // 3. Live Autocomplete Chips Strip
+                  chipsScroll = new HorizontalScrollView(this);
+                  chipsScroll.setHorizontalScrollBarEnabled(false);
+                  chipsRow = new LinearLayout(this);
+                  chipsRow.setOrientation(LinearLayout.HORIZONTAL);
+                  chipsScroll.addView(chipsRow);
+                  LinearLayout.LayoutParams csLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  csLp.bottomMargin = dp(6);
+                  wrap.addView(chipsScroll, csLp);
+
+                  // 4. Import / Demo / Clear Toolbar
+                  LinearLayout actions = new LinearLayout(this);
+                  actions.setOrientation(LinearLayout.HORIZONTAL);
+
+                  TextView importBtn = makeBtn("+ Загрузить .docx/.txt", 0xFF238636, Color.WHITE, 0xFF2EA043);
+                  importBtn.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { showImportChooserDialog(); }
+                  });
+                  TextView demoBtn = makeBtn("Демо-задачи", 0xFF1F4D7A, Color.WHITE, 0xFF388BFD);
+                  demoBtn.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { loadDemoData(); }
+                  });
+                  clearAllBtn = makeBtn("Очистить", 0xFF5C1F24, 0xFFFFDCD7, 0xFFDA3633);
+                  clearAllBtn.setVisibility(View.GONE);
+                  clearAllBtn.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { confirmClearAll(); }
+                  });
+
+                  LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+                  actLp.rightMargin = dp(6);
+                  actions.addView(importBtn, actLp);
+                  actions.addView(demoBtn, actLp);
+                  actions.addView(clearAllBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+                  wrap.addView(actions);
+
+                  // 5. Imported Files Switcher Strip
+                  filesScroll = new HorizontalScrollView(this);
+                  filesScroll.setHorizontalScrollBarEnabled(false);
+                  filesRow = new LinearLayout(this);
+                  filesRow.setOrientation(LinearLayout.HORIZONTAL);
+                  filesScroll.addView(filesRow);
+                  LinearLayout.LayoutParams fsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  fsLp.topMargin = dp(6);
+                  wrap.addView(filesScroll, fsLp);
+
+                  // 6. Neighbor Context Banner
+                  neighborBanner = new LinearLayout(this);
+                  neighborBanner.setOrientation(LinearLayout.HORIZONTAL);
+                  neighborBanner.setGravity(Gravity.CENTER_VERTICAL);
+                  neighborBanner.setPadding(dp(10), dp(6), dp(10), dp(6));
+                  neighborBanner.setVisibility(View.GONE);
+                  LinearLayout.LayoutParams nbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  nbLp.topMargin = dp(6);
+                  wrap.addView(neighborBanner, nbLp);
+
+                  // 7. Meta Count Bar
+                  metaTv = new TextView(this);
+                  metaTv.setTextSize(12);
+                  metaTv.setTextColor(colMuted);
+                  metaTv.setPadding(dp(2), dp(6), dp(2), dp(4));
+                  wrap.addView(metaTv);
+
+                  // 8. Scrollable Results Cards Container
+                  mainScroll = new ScrollView(this);
+                  cardsContainer = new LinearLayout(this);
+                  cardsContainer.setOrientation(LinearLayout.VERTICAL);
+                  mainScroll.addView(cardsContainer, new ViewGroup.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                  wrap.addView(mainScroll, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+                  return wrap;
+              }
+
+              private void applyThemeToStaticViews() {
+                  rootLayout.setBackgroundColor(colBg);
+                  brandTv.setTextColor(lightMode ? 0xFF1A7F37 : 0xFF7EE787);
+                  statusTv.setTextColor(colMuted);
+                  themeBtn.setText(lightMode ? "Тёмная" : "Светлая");
+                  themeBtn.setTextColor(colText);
+                  themeBtn.setBackgroundDrawable(roundedBox(colCard, colCardBorder, 8, 1));
+                  searchWrap.setBackgroundDrawable(roundedBox(colCard, colCardBorder, 10, 2));
+                  searchInput.setTextColor(colTitle);
+                  searchInput.setHintTextColor(colMuted);
+                  metaTv.setTextColor(colMuted);
+              }
+
+              // === IMPORT DIALOG: BUILT-IN ANDROID 4.2.2 FOLDER BROWSER + AUTO-SCAN + SYSTEM PICKER ===
+              private void showImportChooserDialog() {
+                  final AlertDialog.Builder b = new AlertDialog.Builder(this);
+                  b.setTitle("Выбрать .docx или .txt");
+                  String[] opts = {
+                      "📁 Папка Загрузки (Download)",
+                      "🔍 Найти все .docx и .txt на устройстве",
+                      "📂 Системный выбор файла"
+                  };
+                  b.setItems(opts, new DialogInterface.OnClickListener() {
+                      @Override public void onClick(DialogInterface d, int which) {
+                          if (which == 0) {
+                              File sd = Environment.getExternalStorageDirectory();
+                              File dl = new File(sd, "Download");
+                              showFolderBrowserDialog(dl.exists() ? dl : sd);
+                          } else if (which == 1) {
+                              scanAndShowFilesDialog();
+                          } else {
+                              openSystemFilePicker();
+                          }
+                      }
+                  });
+                  b.show();
+              }
+
+              private void showFolderBrowserDialog(final File startDir) {
+                  final AlertDialog dlg = new AlertDialog.Builder(this).create();
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+                  final TextView pathTv = new TextView(this);
+                  pathTv.setTextSize(12);
+                  pathTv.setSingleLine(true);
+                  box.addView(pathTv);
+
+                  final ListView lv = new ListView(this);
+                  box.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
+
+                  final File[] curDirHolder = new File[]{startDir};
+                  final ArrayList<File> items = new ArrayList<File>();
+
+                  final Runnable populate = new Runnable() {
+                      @Override public void run() {
+                          File dir = curDirHolder[0];
+                          items.clear();
+                          ArrayList<String> labels = new ArrayList<String>();
+                          if (dir == null || !dir.canRead()) {
+                              pathTv.setText("Нет доступа — используй «Системный выбор»");
+                              lv.setAdapter(new ArrayAdapter<String>(MainActivity.this, android.R.layout.simple_list_item_1, labels));
+                              return;
+                          }
+                          pathTv.setText(dir.getAbsolutePath());
+                          if (dir.getParentFile() != null && dir.getParentFile().canRead()) {
+                              items.add(dir.getParentFile());
+                              labels.add("⬆ .. (назад)");
+                          }
+                          File[] list = dir.listFiles();
+                          if (list != null) {
+                              ArrayList<File> dirs = new ArrayList<File>();
+                              ArrayList<File> files = new ArrayList<File>();
+                              for (File f : list) {
+                                  if (f.getName().startsWith(".")) continue;
+                                  if (f.isDirectory()) dirs.add(f);
+                                  else if (isSupportedDoc(f.getName())) files.add(f);
+                              }
+                              Comparator<File> cmp = new Comparator<File>() {
+                                  @Override public int compare(File a, File b) { return a.getName().compareToIgnoreCase(b.getName()); }
+                              };
+                              Collections.sort(dirs, cmp);
+                              Collections.sort(files, cmp);
+                              for (File dd : dirs) { items.add(dd); labels.add("📁 " + dd.getName()); }
+                              for (File ff : files) { items.add(ff); labels.add("📄 " + ff.getName()); }
+                          }
+                          lv.setAdapter(new ArrayAdapter<String>(MainActivity.this, android.R.layout.simple_list_item_1, labels));
+                      }
+                  };
+                  populate.run();
+
+                  lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                      @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                          if (pos < 0 || pos >= items.size()) return;
+                          File f = items.get(pos);
+                          if (f.isDirectory()) {
+                              curDirHolder[0] = f;
+                              populate.run();
+                          } else {
+                              dlg.dismiss();
+                              importFileAsync(f);
+                          }
+                      }
+                  });
+
+                  dlg.setView(box);
+                  dlg.setTitle("Выбери файл (.docx / .txt)");
+                  dlg.show();
+              }
+
+              private void scanAndShowFilesDialog() {
+                  Toast.makeText(this, "Ищу .docx и .txt файлы...", Toast.LENGTH_SHORT).show();
+                  new Thread(new Runnable() {
+                      @Override public void run() {
+                          final ArrayList<File> found = new ArrayList<File>();
+                          scanDir(Environment.getExternalStorageDirectory(), found, 0);
+                          Collections.sort(found, new Comparator<File>() {
+                              @Override public int compare(File a, File b) {
+                                  long da = a.lastModified(), db = b.lastModified();
+                                  return (db > da) ? 1 : (db < da ? -1 : 0);
+                              }
+                          });
+                          ui.post(new Runnable() {
+                              @Override public void run() {
+                                  if (found.isEmpty()) {
+                                      Toast.makeText(MainActivity.this, "Файлы не найдены — используй системный выбор", Toast.LENGTH_LONG).show();
+                                      openSystemFilePicker();
+                                      return;
+                                  }
+                                  String[] names = new String[found.size()];
+                                  for (int i = 0; i < found.size(); i++) {
+                                      File f = found.get(i);
+                                      String par = f.getParentFile() != null ? f.getParentFile().getName() : "";
+                                      names[i] = "📄 " + f.getName() + " (" + par + ")";
+                                  }
+                                  new AlertDialog.Builder(MainActivity.this)
+                                      .setTitle("Найдено: " + found.size())
+                                      .setItems(names, new DialogInterface.OnClickListener() {
+                                          @Override public void onClick(DialogInterface d, int which) {
+                                              importFileAsync(found.get(which));
+                                          }
+                                      }).show();
+                              }
+                          });
+                      }
+                  }).start();
+              }
+
+              private void scanDir(File dir, ArrayList<File> out, int depth) {
+                  if (dir == null || depth > 4 || out.size() >= 150 || !dir.canRead()) return;
+                  File[] list = dir.listFiles();
+                  if (list == null) return;
+                  for (File f : list) {
+                      String n = f.getName();
+                      if (n.startsWith(".") || "Android".equals(n)) continue;
+                      if (f.isDirectory()) scanDir(f, out, depth + 1);
+                      else if (isSupportedDoc(n)) out.add(f);
+                  }
+              }
+
+              private boolean isSupportedDoc(String name) {
+                  String low = name.toLowerCase();
+                  return low.endsWith(".docx") || low.endsWith(".txt");
+              }
+
+              private void openSystemFilePicker() {
+                  Intent i = new Intent(Build.VERSION.SDK_INT >= 19 ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_GET_CONTENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("*/*");
+                  if (Build.VERSION.SDK_INT >= 18) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                  try {
+                      startActivityForResult(Intent.createChooser(i, "Выбери .docx или .txt"), REQ_PICK_FILE);
+                  } catch (Exception e) {
+                      Toast.makeText(this, "Используй встроенный выбор папок", Toast.LENGTH_SHORT).show();
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int reqCode, int resCode, Intent data) {
+                  super.onActivityResult(reqCode, resCode, data);
+                  if (reqCode == REQ_PICK_FILE && resCode == RESULT_OK && data != null) {
+                      if (Build.VERSION.SDK_INT >= 16 && data.getClipData() != null) {
+                          ClipData clip = data.getClipData();
+                          for (int i = 0; i < clip.getItemCount(); i++) {
+                              Uri u = clip.getItemAt(i).getUri();
+                              if (u != null) importUriAsync(u);
+                          }
+                      } else if (data.getData() != null) {
+                          importUriAsync(data.getData());
+                      }
+                  }
+              }
+
+              private void importFileAsync(final File file) {
+                  new Thread(new Runnable() {
+                      @Override public void run() {
+                          try {
+                              FileInputStream fis = new FileInputStream(file);
+                              byte[] raw;
+                              try { raw = DocTextExtractor.readAllBytesCompat(fis); } finally { fis.close(); }
+                              finishImport(file.getName(), raw);
+                          } catch (final Exception e) {
+                              toastOnUi("Ошибка: " + e.getMessage());
+                          }
+                      }
+                  }).start();
+              }
+
+              private void importUriAsync(final Uri uri) {
+                  final String name = resolveName(uri);
+                  new Thread(new Runnable() {
+                      @Override public void run() {
+                          try {
+                              InputStream is = getContentResolver().openInputStream(uri);
+                              if (is == null) throw new Exception("Не удалось открыть файл");
+                              byte[] raw;
+                              try { raw = DocTextExtractor.readAllBytesCompat(is); } finally { is.close(); }
+                              finishImport(name, raw);
+                          } catch (final Exception e) {
+                              toastOnUi("Ошибка: " + e.getMessage());
+                          }
+                      }
+                  }).start();
+              }
+
+              private void finishImport(final String fileName, byte[] raw) throws Exception {
+                  String text = DocTextExtractor.extractText(fileName, raw);
+                  final String docId = "doc_" + System.currentTimeMillis() + "_" + Math.abs(fileName.hashCode() % 999);
+                  final ArrayList<TaskModels.TaskUnit> parsed = TaskModels.parseUnits(text, docId, fileName);
+
+                  ui.post(new Runnable() {
+                      @Override public void run() {
+                          if (parsed.isEmpty()) {
+                              Toast.makeText(MainActivity.this,
+                                      fileName + ": не найдены блоки _@_ ... @_@", Toast.LENGTH_LONG).show();
+                              return;
+                          }
+                          TaskModels.DocItem doc = new TaskModels.DocItem();
+                          doc.id = docId;
+                          doc.name = fileName;
+                          doc.importedAt = System.currentTimeMillis();
+                          doc.units.addAll(parsed);
+
+                          int existing = -1;
+                          for (int i = 0; i < docs.size(); i++) {
+                              if (docs.get(i).name.equals(fileName)) { existing = i; break; }
+                          }
+                          if (existing >= 0) docs.set(existing, doc);
+                          else docs.add(0, doc);
+
+                          activeDocId = doc.id;
+                          neighborDocId = null;
+                          TaskModels.saveDocs(dbFile, docs);
+                          refreshAll();
+                          Toast.makeText(MainActivity.this,
+                                  "Загружено: " + fileName + " (" + parsed.size() + " задач)", Toast.LENGTH_SHORT).show();
+                      }
+                  });
+              }
+
+              private void loadDemoData() {
+                  TaskModels.DocItem demo = TaskModels.buildDemoDoc();
+                  int idx = -1;
+                  for (int i = 0; i < docs.size(); i++) {
+                      if (demo.id.equals(docs.get(i).id)) { idx = i; break; }
+                  }
+                  if (idx >= 0) docs.set(idx, demo);
+                  else docs.add(0, demo);
+                  activeDocId = "ALL";
+                  neighborDocId = null;
+                  TaskModels.saveDocs(dbFile, docs);
+                  refreshAll();
+                  Toast.makeText(this, "Демо загружено! Попробуй: # труба  или  воздухообмен", Toast.LENGTH_LONG).show();
+                  searchInput.requestFocus();
+              }
+
+              private void confirmClearAll() {
+                  new AlertDialog.Builder(this)
+                      .setTitle("Очистить все файлы?")
+                      .setMessage("Все загруженные документы будут удалены из офлайн-памяти.")
+                      .setPositiveButton("Удалить", new DialogInterface.OnClickListener() {
+                          @Override public void onClick(DialogInterface d, int w) {
+                              docs.clear();
+                              activeDocId = "ALL";
+                              neighborDocId = null;
+                              TaskModels.saveDocs(dbFile, docs);
+                              refreshAll();
+                          }
+                      })
+                      .setNegativeButton("Отмена", null)
+                      .show();
+              }
+
+              // === RENDERING ===
+              private ArrayList<TaskModels.TaskUnit> getScopedUnits() {
+                  ArrayList<TaskModels.TaskUnit> list = new ArrayList<TaskModels.TaskUnit>();
+                  for (TaskModels.DocItem d : docs) {
+                      if (!"ALL".equals(activeDocId) && !d.id.equals(activeDocId)) continue;
+                      list.addAll(d.units);
+                  }
+                  return list;
+              }
+
+              private TaskModels.DocItem findDoc(String id) {
+                  for (TaskModels.DocItem d : docs) if (d.id.equals(id)) return d;
+                  return null;
+              }
+
+              private void refreshAll() {
+                  int tot = 0;
+                  for (TaskModels.DocItem d : docs) tot += d.units.size();
+                  statusTv.setText("Файлов: " + docs.size() + " • Задач: " + tot + " • Офлайн");
+                  clearAllBtn.setVisibility(docs.isEmpty() ? View.GONE : View.VISIBLE);
+                  renderFilesRow(tot);
+                  renderChipsAndCards();
+              }
+
+              private void renderFilesRow(int totalUnits) {
+                  filesRow.removeAllViews();
+                  if (docs.isEmpty()) {
+                      filesScroll.setVisibility(View.GONE);
+                      return;
+                  }
+                  filesScroll.setVisibility(View.VISIBLE);
+
+                  addFilePill("Все файлы (" + totalUnits + ")", "ALL", false);
+                  for (final TaskModels.DocItem d : docs) {
+                      addFilePill(d.name + " (" + d.units.size() + ")", d.id, true);
+                  }
+              }
+
+              private void addFilePill(String label, final String docId, boolean deletable) {
+                  boolean act = docId.equals(activeDocId);
+                  LinearLayout pill = new LinearLayout(this);
+                  pill.setOrientation(LinearLayout.HORIZONTAL);
+                  pill.setGravity(Gravity.CENTER_VERTICAL);
+                  pill.setBackgroundDrawable(roundedBox(act ? colAccent : colCard, act ? colAccent : colCardBorder, 8, 1));
+                  pill.setPadding(dp(9), dp(5), dp(9), dp(5));
+
+                  TextView tv = new TextView(this);
+                  tv.setText(label);
+                  tv.setTextSize(12);
+                  tv.setTextColor(act ? Color.WHITE : colText);
+                  tv.setTypeface(null, act ? Typeface.BOLD : Typeface.NORMAL);
+                  tv.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          activeDocId = docId;
+                          neighborDocId = null;
+                          refreshAll();
+                      }
+                  });
+                  pill.addView(tv);
+
+                  if (deletable) {
+                      TextView del = new TextView(this);
+                      del.setText("  ×");
+                      del.setTextSize(14);
+                      del.setTypeface(null, Typeface.BOLD);
+                      del.setTextColor(act ? 0xFFFFD6D6 : 0xFFFF7B72);
+                      del.setOnClickListener(new View.OnClickListener() {
+                          @Override public void onClick(View v) { confirmDeleteDoc(docId); }
+                      });
+                      pill.addView(del);
+                  }
+
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  lp.rightMargin = dp(6);
+                  filesRow.addView(pill, lp);
+              }
+
+              private void confirmDeleteDoc(final String docId) {
+                  final TaskModels.DocItem d = findDoc(docId);
+                  if (d == null) return;
+                  new AlertDialog.Builder(this)
+                      .setTitle("Удалить файл?")
+                      .setMessage(d.name + " (" + d.units.size() + " задач)")
+                      .setPositiveButton("Удалить", new DialogInterface.OnClickListener() {
+                          @Override public void onClick(DialogInterface di, int w) {
+                              docs.remove(d);
+                              if (docId.equals(activeDocId)) activeDocId = "ALL";
+                              neighborDocId = null;
+                              TaskModels.saveDocs(dbFile, docs);
+                              refreshAll();
+                          }
+                      })
+                      .setNegativeButton("Отмена", null)
+                      .show();
+              }
+
+              private void renderChipsAndCards() {
+                  ArrayList<TaskModels.TaskUnit> scoped = getScopedUnits();
+                  renderAutocompleteChips(scoped);
+                  renderCards();
+              }
+
+              private void renderAutocompleteChips(ArrayList<TaskModels.TaskUnit> scoped) {
+                  chipsRow.removeAllViews();
+                  ArrayList<TaskModels.TagSuggestion> sugs = TaskModels.buildSuggestions(scoped, currentQuery);
+                  if (sugs.isEmpty()) {
+                      chipsScroll.setVisibility(View.GONE);
+                      return;
+                  }
+                  chipsScroll.setVisibility(View.VISIBLE);
+
+                  for (final TaskModels.TagSuggestion s : sugs) {
+                      TextView chip = new TextView(this);
+                      chip.setText(s.tag + "  " + s.count);
+                      chip.setTextSize(13);
+                      chip.setTypeface(null, Typeface.BOLD);
+                      chip.setTextColor(lightMode ? 0xFF0969DA : 0xFF79C0FF);
+                      chip.setBackgroundDrawable(roundedBox(colChipBg, colAccent, 16, 1));
+                      chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+                      chip.setOnClickListener(new View.OnClickListener() {
+                          @Override public void onClick(View v) { applyChipToSearch(s.tag); }
+                      });
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                              ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                      lp.rightMargin = dp(6);
+                      chipsRow.addView(chip, lp);
+                  }
+              }
+
+              private void applyChipToSearch(String tag) {
+                  String cur = currentQuery.replaceAll("#\\s+", "#");
+                  String next;
+                  if (cur.trim().length() == 0) {
+                      next = tag + " ";
+                  } else if (cur.endsWith(" ")) {
+                      next = cur + tag + " ";
+                  } else {
+                      int sp = cur.lastIndexOf(' ');
+                      next = (sp >= 0 ? cur.substring(0, sp + 1) : "") + tag + " ";
+                  }
+                  searchInput.setText(next);
+                  searchInput.setSelection(next.length());
+                  searchInput.requestFocus();
+              }
+
+              private void renderCards() {
+                  cardsContainer.removeAllViews();
+
+                  if (docs.isEmpty()) {
+                      neighborBanner.setVisibility(View.GONE);
+                      metaTv.setText("");
+                      TextView empty = new TextView(this);
+                      empty.setText("Файлы ещё не загружены.\n\nНажми «Демо-задачи» для теста или загрузи свой .docx / .txt с разметкой:\n\n_@_.\nРасчёт воздухообмена трубы\nL = S * v * 3600 ...\n@_@");
+                      empty.setTextColor(colMuted);
+                      empty.setTextSize(14);
+                      empty.setGravity(Gravity.CENTER);
+                      empty.setBackgroundDrawable(roundedBox(colCard, colCardBorder, 10, 1));
+                      empty.setPadding(dp(16), dp(22), dp(16), dp(22));
+                      cardsContainer.addView(empty);
+                      return;
+                  }
+
+                  // Neighbor jump mode (Prev/Next inside same file)
+                  if (neighborDocId != null) {
+                      TaskModels.DocItem nDoc = findDoc(neighborDocId);
+                      if (nDoc != null && neighborOrder >= 0 && neighborOrder < nDoc.units.size()) {
+                          TaskModels.TaskUnit u = nDoc.units.get(neighborOrder);
+                          neighborBanner.removeAllViews();
+                          neighborBanner.setVisibility(View.VISIBLE);
+                          neighborBanner.setBackgroundDrawable(roundedBox(colChipBg, colAccent, 8, 1));
+
+                          TextView info = new TextView(this);
+                          info.setText(nDoc.name + " • Задача " + (u.order + 1) + " из " + nDoc.units.size());
+                          info.setTextColor(colTitle);
+                          info.setTextSize(12);
+                          info.setTypeface(null, Typeface.BOLD);
+                          neighborBanner.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                          TextView back = makeBtn("К поиску", colAccent, Color.WHITE, colAccent);
+                          back.setOnClickListener(new View.OnClickListener() {
+                              @Override public void onClick(View v) {
+                                  neighborDocId = null;
+                                  renderCards();
+                              }
+                          });
+                          neighborBanner.addView(back, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
+
+                          metaTv.setText("");
+                          cardsContainer.addView(buildUnitCardView(u, new ArrayList<TaskModels.SearchTerm>()));
+                          return;
+                      } else {
+                          neighborDocId = null;
+                      }
+                  }
+
+                  neighborBanner.setVisibility(View.GONE);
+                  ArrayList<TaskModels.TaskUnit> scoped = getScopedUnits();
+                  ArrayList<TaskModels.TaskUnit> matched = TaskModels.filterUnits(scoped, currentQuery);
+                  ArrayList<TaskModels.SearchTerm> terms = TaskModels.parseQueryTerms(currentQuery);
+                  metaTv.setText("Найдено: " + matched.size() + " из " + scoped.size());
+
+                  if (matched.isEmpty()) {
+                      TextView empty = new TextView(this);
+                      empty.setText("По запросу «" + currentQuery + "» ничего не найдено.");
+                      empty.setTextColor(colMuted);
+                      empty.setTextSize(14);
+                      empty.setGravity(Gravity.CENTER);
+                      empty.setBackgroundDrawable(roundedBox(colCard, colCardBorder, 10, 1));
+                      empty.setPadding(dp(16), dp(22), dp(16), dp(22));
+                      cardsContainer.addView(empty);
+                      return;
+                  }
+
+                  int lim = Math.min(80, matched.size());
+                  for (int i = 0; i < lim; i++) {
+                      cardsContainer.addView(buildUnitCardView(matched.get(i), terms));
+                  }
+                  if (matched.size() > lim) {
+                      TextView more = new TextView(this);
+                      more.setText("Показаны первые " + lim + " задач — допиши пару букв для уточнения.");
+                      more.setTextColor(colMuted);
+                      more.setTextSize(12);
+                      more.setGravity(Gravity.CENTER);
+                      more.setPadding(0, dp(6), 0, dp(14));
+                      cardsContainer.addView(more);
+                  }
+              }
+
+              private LinearLayout buildUnitCardView(final TaskModels.TaskUnit u, ArrayList<TaskModels.SearchTerm> terms) {
+                  TaskModels.DocItem doc = findDoc(u.docId);
+                  int total = (doc != null) ? doc.units.size() : 1;
+                  boolean hasPrev = u.order > 0;
+                  boolean hasNext = u.order < total - 1;
+
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setBackgroundDrawable(roundedBox(colCard, colCardBorder, 10, 1));
+                  card.setPadding(dp(12), dp(10), dp(12), dp(10));
+                  LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  cLp.bottomMargin = dp(10);
+                  card.setLayoutParams(cLp);
+
+                  // Card Top: File info + Prev/Next
+                  LinearLayout top = new LinearLayout(this);
+                  top.setOrientation(LinearLayout.HORIZONTAL);
+                  top.setGravity(Gravity.CENTER_VERTICAL);
+
+                  TextView src = new TextView(this);
+                  src.setText(u.docName + " • #" + (u.order + 1) + "/" + total);
+                  src.setTextSize(11);
+                  src.setTextColor(colMuted);
+                  top.addView(src, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                  TextView bPrev = makeBtn("← Пред", colBg, hasPrev ? colText : colMuted, colCardBorder);
+                  bPrev.setEnabled(hasPrev);
+                  bPrev.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          neighborDocId = u.docId;
+                          neighborOrder = u.order - 1;
+                          renderCards();
+                          mainScroll.scrollTo(0, 0);
+                      }
+                  });
+                  TextView bNext = makeBtn("След →", colBg, hasNext ? colText : colMuted, colCardBorder);
+                  bNext.setEnabled(hasNext);
+                  bNext.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          neighborDocId = u.docId;
+                          neighborOrder = u.order + 1;
+                          renderCards();
+                          mainScroll.scrollTo(0, 0);
+                      }
+                  });
+                  LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+                  nLp.leftMargin = dp(4);
+                  top.addView(bPrev, nLp);
+                  top.addView(bNext, nLp);
+                  card.addView(top);
+
+                  // Title
+                  TextView titleTv = new TextView(this);
+                  titleTv.setText(highlightSpans(u.title, terms));
+                  titleTv.setTextColor(colTitle);
+                  titleTv.setTextSize(fontSizeSp + 2);
+                  titleTv.setTypeface(null, Typeface.BOLD);
+                  titleTv.setPadding(0, dp(6), 0, dp(6));
+                  card.addView(titleTv);
+
+                  // Body (clean readable font, preserves line breaks & formulas)
+                  if (u.body != null && u.body.length() > 0) {
+                      TextView bodyTv = new TextView(this);
+                      bodyTv.setText(highlightSpans(u.body, terms));
+                      bodyTv.setTextColor(colText);
+                      bodyTv.setTextSize(fontSizeSp);
+                      bodyTv.setLineSpacing(dp(3), 1.0f);
+                      bodyTv.setPadding(0, 0, 0, dp(8));
+                      card.addView(bodyTv);
+                  }
+
+                  // Tags Bar (horizontal scroll so tags never clip on narrow screens)
+                  HorizontalScrollView tagScroll = new HorizontalScrollView(this);
+                  tagScroll.setHorizontalScrollBarEnabled(false);
+                  LinearLayout tagRow = new LinearLayout(this);
+                  tagRow.setOrientation(LinearLayout.HORIZONTAL);
+                  tagRow.setPadding(0, dp(6), 0, 0);
+
+                  for (final String tg : u.tags) {
+                      LinearLayout tPill = new LinearLayout(this);
+                      tPill.setOrientation(LinearLayout.HORIZONTAL);
+                      tPill.setBackgroundDrawable(roundedBox(colTagBg, colTagText, 12, 1));
+                      tPill.setPadding(dp(8), dp(3), dp(8), dp(3));
+
+                      TextView tLbl = new TextView(this);
+                      tLbl.setText(tg);
+                      tLbl.setTextSize(12);
+                      tLbl.setTypeface(null, Typeface.BOLD);
+                      tLbl.setTextColor(colTagText);
+                      tLbl.setOnClickListener(new View.OnClickListener() {
+                          @Override public void onClick(View v) {
+                              searchInput.setText(tg + " ");
+                              searchInput.setSelection(searchInput.getText().length());
+                          }
+                      });
+                      tPill.addView(tLbl);
+
+                      TextView tRm = new TextView(this);
+                      tRm.setText(" ×");
+                      tRm.setTextSize(13);
+                      tRm.setTypeface(null, Typeface.BOLD);
+                      tRm.setTextColor(0xFFFF7B72);
+                      tRm.setOnClickListener(new View.OnClickListener() {
+                          @Override public void onClick(View v) {
+                              u.tags.remove(tg);
+                              TaskModels.saveDocs(dbFile, docs);
+                              renderChipsAndCards();
+                          }
+                      });
+                      tPill.addView(tRm);
+
+                      LinearLayout.LayoutParams tpLp = new LinearLayout.LayoutParams(
+                              ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                      tpLp.rightMargin = dp(6);
+                      tagRow.addView(tPill, tpLp);
+                  }
+
+                  TextView addTag = makeBtn("+ тег", colBg, colMuted, colCardBorder);
+                  addTag.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { showAddTagDialog(u); }
+                  });
+                  tagRow.addView(addTag, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26)));
+
+                  tagScroll.addView(tagRow);
+                  card.addView(tagScroll);
+
+                  return card;
+              }
+
+              private void showAddTagDialog(final TaskModels.TaskUnit u) {
+                  final EditText inp = new EditText(this);
+                  inp.setHint("#труба или просто слово");
+                  inp.setSingleLine(true);
+                  new AlertDialog.Builder(this)
+                      .setTitle("Добавить тег к задаче")
+                      .setView(inp)
+                      .setPositiveButton("Добавить", new DialogInterface.OnClickListener() {
+                          @Override public void onClick(DialogInterface d, int w) {
+                              String raw = inp.getText().toString().trim();
+                              if (raw.length() == 0) return;
+                              if (raw.charAt(0) != '#') raw = "#" + raw;
+                              ArrayList<String> tags = TaskModels.extractHashtags(raw);
+                              for (String tg : tags) {
+                                  boolean exists = false;
+                                  for (String ex : u.tags) {
+                                      if (TaskModels.normRu(ex).equals(TaskModels.normRu(tg))) { exists = true; break; }
+                                  }
+                                  if (!exists) u.tags.add(tg);
+                              }
+                              TaskModels.saveDocs(dbFile, docs);
+                              renderChipsAndCards();
+                          }
+                      })
+                      .setNegativeButton("Отмена", null)
+                      .show();
+              }
+
+              private CharSequence highlightSpans(String text, ArrayList<TaskModels.SearchTerm> terms) {
+                  if (text == null || terms == null || terms.isEmpty()) return text == null ? "" : text;
+                  SpannableStringBuilder ssb = new SpannableStringBuilder(text);
+                  String norm = TaskModels.normRu(text);
+                  for (TaskModels.SearchTerm term : terms) {
+                      String needle = (term.stem.length() >= 3) ? term.stem : term.clean;
+                      if (needle.length() < 2) continue;
+                      int idx = 0;
+                      while ((idx = norm.indexOf(needle, idx)) >= 0) {
+                          int end = idx + needle.length();
+                          while (end < text.length() && Character.isLetterOrDigit(text.charAt(end))) end++;
+                          ssb.setSpan(new BackgroundColorSpan(colHlBg), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                          ssb.setSpan(new ForegroundColorSpan(colHlText), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                          idx = end;
+                      }
+                  }
+                  return ssb;
+              }
+
+              private String resolveName(Uri uri) {
+                  String name = "document.docx";
+                  if ("content".equals(uri.getScheme())) {
+                      Cursor c = null;
+                      try {
+                          c = getContentResolver().query(uri, null, null, null, null);
+                          if (c != null && c.moveToFirst()) {
+                              int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                              if (idx >= 0) name = c.getString(idx);
+                          }
+                      } catch (Exception ignored) {
+                      } finally {
+                          if (c != null) c.close();
+                      }
+                  } else if (uri.getLastPathSegment() != null) {
+                      name = uri.getLastPathSegment();
+                  }
+                  return name;
+              }
+
+              private void toastOnUi(final String msg) {
+                  ui.post(new Runnable() {
+                      @Override public void run() { Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show(); }
+                  });
+              }
+
+              private TextView makeBtn(String label, int bg, int fg, int border) {
+                  TextView tv = new TextView(this);
+                  tv.setText(label);
+                  tv.setTextColor(fg);
+                  tv.setTextSize(12);
+                  tv.setSingleLine(true);
+                  tv.setTypeface(null, Typeface.BOLD);
+                  tv.setGravity(Gravity.CENTER);
+                  tv.setPadding(dp(9), 0, dp(9), 0);
+                  tv.setBackgroundDrawable(roundedBox(bg, border, 8, 1));
+                  return tv;
+              }
+
+              private GradientDrawable roundedBox(int fill, int stroke, int radDp, int strokeDp) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(fill);
+                  g.setCornerRadius(dp(radDp));
+                  g.setStroke(dp(strokeDp), stroke);
+                  return g;
+              }
+
+              private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Poisk-Zadach-422-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
